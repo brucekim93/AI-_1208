@@ -10,3 +10,15 @@
 `check.py all` 세 문제 모두 통과, `check.py harness` 10/10.
 
 각 폴더의 파일 경로는 실습 앱(`app/`) 기준이다. 실습 앱 · 데이터는 강의용 가상 자료이고, 세 문제는 강의용으로 일부러 넣은 구조다.
+
+# 종합 실습 — 레거시 현대화 챌린지
+
+| 폴더 | 과제 | 결과 |
+|---|---|---|
+| [modernize](modernize/) | 2022년에 멈춘 Wagtail 예제 사이트 bakerydemo를 Wagtail 8.1 · Django 6 · Python 3.12로 올린다 | 1~3부 완료: 지킬 기능 40줄 · 차이 분석 31줄 · 풀 문제 11개 · 하네스(CLAUDE.md · 권한 · 스킬 5 · 검증 기준). 4부(테스트 · 올리기)는 아직 하지 않았다 |
+
+- 셋 중 하나만 먼저 올릴 수 없다: Wagtail 8.1은 Python 3.11+ · Django 5.2+, Django 6은 Python 3.12+가 필요하고, 지금의 Wagtail 2.16은 Django `<4.1` · Pillow `<10`으로 묶는다.
+- 새 판에서 막는 것: 없어진 모듈 import 13곳(`wagtail.core` · 옛 패널 · 검색어 모델 · modeladmin), 모든 화면이 부르는 `wagtailfontawesome`, StreamField 본문 text → JSON 변환, 옮기는 동안 지워질 수 있는 검색어 기록.
+- 원본 버그(⚑ 예: 화 · 목요일에는 매장이 늘 「closed」)도 「지금 동작」으로 지킨다. 기대값은 원본 판이 실제로 낸 출력이다.
+
+경로는 실습 저장소(`lab\modernize\bakerydemo`) 기준이다.

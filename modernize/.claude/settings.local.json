@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "additionalDirectories": [
+      "../optional-skills",
+      "../../module/app"
+    ],
+    "allow": [
+      "Read(../optional-skills/**)",
+      "Read(../../module/app/**)",
+      "PowerShell(py -3.12 ..\\setup\\kituv.py pip list -p .venv)",
+      "PowerShell(py -3.12 ..\\setup\\kituv.py pip list -p .venv312)",
+      "Bash(py -3.12 ../setup/kituv.py pip list -p .venv)",
+      "Bash(py -3.12 ../setup/kituv.py pip list -p .venv312)"
+    ]
+  }
+}
