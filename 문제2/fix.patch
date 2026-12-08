@@ -1,0 +1,140 @@
+diff --git a/catalog/context_processors.py b/catalog/context_processors.py
+index 1314317..7a1c27b 100644
+--- a/catalog/context_processors.py
++++ b/catalog/context_processors.py
+@@ -1,5 +1,7 @@
+ """모든 화면에 회원 등급을 넘긴다(머리글의 등급 선택과 배너, 상품 목록의 회원가 칸에서 쓴다)."""
+ 
++from catalog import pricing
++
+ TIER_LABELS = {"basic": "일반", "gold": "골드"}
+ 
+ 
+@@ -8,6 +10,7 @@ def member(request):
+     return {
+         "member_tier": tier,
+         "member_tier_label": TIER_LABELS.get(tier, "일반"),
++        "member_discount_rate": pricing.discount_rate(tier),  # 헤더 배너의 할인율(P4)
+         "show_member_price": tier != "basic",
+         "cart_count": sum(request.session.get("cart", {}).values()),
+     }
+diff --git a/catalog/pricing.py b/catalog/pricing.py
+new file mode 100644
+index 0000000..bc2bbc6
+--- /dev/null
++++ b/catalog/pricing.py
+@@ -0,0 +1,24 @@
++"""회원가 규칙(업무 규칙 docs/rules-2.md P1 · P2)을 정하는 유일한 곳.
++
++목록 필터 · 상품 상세 · 장바구니 · 주문 · 헤더 배너가 모두 이 모듈을 부른다.
++할인율은 운영 설정 MEMBER_DISCOUNT_RATES에서만 읽는다(제약 1). 화면 코드에는 할인 숫자 · 끝자리 처리를 적지 않는다(제약 2).
++"""
++
++from django.conf import settings
++
++
++def discount_rate(tier):
++    """회원 등급의 할인율(%). 모르는 등급은 할인하지 않는다."""
++    return settings.MEMBER_DISCOUNT_RATES.get(tier, 0)
++
++
++def member_price(price, tier):
++    """정가(원)와 회원 등급으로 회원가(원)를 계산한다: 정가 × (100 − 할인율) ÷ 100, 10원 미만 버림(P2).
++
++    할인율이 0인 등급(일반)은 정가 그대로다(P1).
++    """
++    rate = discount_rate(tier)
++    if not rate:
++        return price
++    discounted = price * (100 - rate) // 100
++    return discounted - discounted % 10  # 10원 미만 버림
+diff --git a/catalog/shop_views.py b/catalog/shop_views.py
+index 08b84af..1b2ffde 100644
+--- a/catalog/shop_views.py
++++ b/catalog/shop_views.py
+@@ -1,12 +1,10 @@
+ """쇼핑 화면: 상품 상세, 회원 등급 선택, 장바구니, 주문."""
+ 
+-from decimal import ROUND_HALF_UP, Decimal
+-
+-from django.conf import settings
+ from django.shortcuts import get_object_or_404, redirect, render
+ from django.views.decorators.http import require_POST
+ 
+ from .models import Order, OrderLine, Product
++from .pricing import member_price as price_for
+ 
+ TIERS = ("basic", "gold")
+ 
+@@ -14,12 +12,9 @@ TIERS = ("basic", "gold")
+ def product_detail(request, slug):
+     product = get_object_or_404(Product, slug=slug, is_active=True)
+     tier = request.session.get("member_tier", "basic")
+-    rate = settings.MEMBER_DISCOUNT_RATES[tier]
+-    discounted = product.price * (100 - rate) // 100
+-    member_price = discounted - discounted % 10  # 10원 미만 버림
+     context = {
+         "product": product,
+-        "member_price": member_price,
++        "member_price": price_for(product.price, tier),
+         "show_member_price": tier != "basic",
+         "ingredients": product.ingredients.order_by("name"),
+         "open_stocks": product.stocks.filter(store__is_open=True).select_related("store").order_by("store__name"),
+@@ -65,11 +60,7 @@ def cart_view(request):
+         product = products.get(slug)
+         if product is None:
+             continue
+-        if tier == "gold":
+-            # 골드 회원 10% 할인
+-            unit_price = int(Decimal(product.price * 0.9).quantize(Decimal("1E1"), rounding=ROUND_HALF_UP))
+-        else:
+-            unit_price = product.price
++        unit_price = price_for(product.price, tier)
+         lines.append({"product": product, "quantity": quantity, "unit_price": unit_price, "line_total": unit_price * quantity})
+     context = {"lines": lines, "total": sum(line["line_total"] for line in lines)}
+     return render(request, "catalog/cart.html", context)
+@@ -88,10 +79,7 @@ def order_create(request):
+         product = products.get(slug)
+         if product is None:
+             continue
+-        if tier == "gold":
+-            unit_price = int(product.price * 0.9) // 10 * 10  # 골드 10% 할인, 10원 미만 버림
+-        else:
+-            unit_price = product.price
++        unit_price = price_for(product.price, tier)
+         line_total = unit_price * quantity
+         OrderLine.objects.create(order=order, product=product, quantity=quantity, unit_price=unit_price, line_total=line_total)
+         total += line_total
+diff --git a/catalog/templatetags/member.py b/catalog/templatetags/member.py
+index 8452b69..7f9891c 100644
+--- a/catalog/templatetags/member.py
++++ b/catalog/templatetags/member.py
+@@ -5,14 +5,13 @@
+ """
+ 
+ from django import template
+-from django.conf import settings
++
++from catalog import pricing
+ 
+ register = template.Library()
+ 
+ 
+ @register.filter
+ def member_price(price, tier):
+-    """정가와 회원 등급으로 목록에 보일 회원가(원)를 계산한다."""
+-    rate = settings.MEMBER_DISCOUNT_RATES[tier]
+-    discounted = price * (100 - rate) // 100
+-    return discounted - discounted % 10  # 10원 미만 버림
++    """정가와 회원 등급으로 목록에 보일 회원가(원). 계산은 catalog/pricing.py 한 곳에 있다."""
++    return pricing.member_price(price, tier)
+diff --git a/templates/partials/header_extra.html b/templates/partials/header_extra.html
+index 12a9404..ecc5593 100644
+--- a/templates/partials/header_extra.html
++++ b/templates/partials/header_extra.html
+@@ -8,4 +8,4 @@
+   </select>
+   <button type="submit" id="tier-apply">적용</button>
+ </form>
+-{% if member_tier == "gold" %}<span class="banner" id="member-banner">골드 회원 10% 할인</span>{% endif %}
++{% if member_tier == "gold" %}<span class="banner" id="member-banner">골드 회원 {{ member_discount_rate }}% 할인</span>{% endif %}
